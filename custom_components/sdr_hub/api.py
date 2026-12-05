@@ -3,10 +3,14 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 _LOGGER = logging.getLogger(__name__)
+
+# HA's shared session waits up to 5 minutes for an answer; a hung add-on should fail the poll sooner.
+_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=60)
 
 
 def _bracket_host(host: str) -> str:
@@ -28,6 +32,19 @@ class SdrHubApiError(Exception):
     def __init__(self, status: int, detail: str) -> None:
         super().__init__(f"sdr_hub add-on returned {status}: {detail}")
         self.status = status
+        self.detail = detail
+
+
+class SdrHubConnectionError(SdrHubApiError):
+    """The add-on could not be reached (or did not answer in time): status 0, nothing was returned.
+
+    A subclass, so every existing `except SdrHubApiError` turns a transport failure into the same
+    clean user-facing error as an HTTP one, instead of an unhandled exception with a traceback.
+    """
+
+    def __init__(self, detail: str) -> None:
+        Exception.__init__(self, f"cannot reach the sdr_hub add-on: {detail}")
+        self.status = 0
         self.detail = detail
 
 
@@ -82,13 +99,21 @@ class SdrHubApiClient:
 
     async def _request(self, method: str, path: str, *, json: dict | None = None, auth: bool = True) -> Any:
         headers = self._headers if auth else None
-        async with self._session.request(method, f"{self._base_url}{path}", json=json, headers=headers) as resp:
-            if resp.status >= 400:
-                detail = await resp.text()
-                raise SdrHubApiError(resp.status, detail)
-            if resp.status == 204:
-                return None
-            return await resp.json()
+        try:
+            async with self._session.request(
+                method, f"{self._base_url}{path}", json=json, headers=headers, timeout=_REQUEST_TIMEOUT
+            ) as resp:
+                if resp.status >= 400:
+                    detail = await resp.text()
+                    raise SdrHubApiError(resp.status, detail)
+                if resp.status == 204:
+                    return None
+                return await resp.json()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            # Add-on stopped, restarting or unreachable. Callers (config flow, coordinator, services
+            # and the panel's WebSocket commands) already handle SdrHubApiError; a raw aiohttp error
+            # reached HA's generic handlers instead and was logged with a traceback.
+            raise SdrHubConnectionError(str(err) or type(err).__name__) from err
 
     def connect_ws(self):
         """Returns an async context manager yielding a ClientWebSocketResponse."""
