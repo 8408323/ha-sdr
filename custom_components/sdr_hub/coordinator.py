@@ -262,6 +262,7 @@ class SdrHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Long-running task (owned by the config entry) that keeps the add-on's WS stream forwarded."""
         self._stopping = False
         first_connection = True
+        outage_logged = False
         while not self._stopping:
             try:
                 async with self.api.connect_ws() as ws:
@@ -290,6 +291,9 @@ class SdrHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     await self.async_refresh()
                     self._advance_stream_epoch()
                     self._set_stream_connected(True)
+                    if outage_logged:
+                        _LOGGER.info("sdr_hub WS reconnected")
+                        outage_logged = False
                     _LOGGER.debug("sdr_hub WS connected")
                     async for msg in ws:
                         if msg.type == aiohttp.WSMsgType.TEXT:
@@ -305,8 +309,18 @@ class SdrHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             self._dispatch(event)
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001 - reconnect on any transport failure, not just expected ones
-                _LOGGER.warning("sdr_hub WS connection lost, reconnecting in %ss", _RECONNECT_DELAY_S)
+            except Exception as err:  # noqa: BLE001 - reconnect on any transport failure, not just expected ones
+                # Logged once per outage: with the add-on stopped, every attempt fails, and a
+                # warning every few seconds for as long as it stays down floods the log.
+                if outage_logged:
+                    _LOGGER.debug("sdr_hub WS reconnect failed: %s", err)
+                else:
+                    outage_logged = True
+                    _LOGGER.warning(
+                        "sdr_hub WS connection lost (%s), reconnecting every %ss until it is back",
+                        err,
+                        _RECONNECT_DELAY_S,
+                    )
             # Reached on a clean end of the async-for as well as on an exception, so a stream that
             # simply closes is reported as down rather than silently leaving the last value published.
             self._set_stream_connected(False)

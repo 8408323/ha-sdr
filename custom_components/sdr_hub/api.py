@@ -11,6 +11,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # HA's shared session waits up to 5 minutes for an answer; a hung add-on should fail the poll sooner.
 _REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=60)
+_WS_HEARTBEAT_S = 30
 
 
 def _bracket_host(host: str) -> str:
@@ -117,4 +118,7 @@ class SdrHubApiClient:
 
     def connect_ws(self):
         """Returns an async context manager yielding a ClientWebSocketResponse."""
-        return self._session.ws_connect(self._ws_url, headers=self._headers)
+        # heartbeat: without a ping the client never notices a connection that died without a
+        # close (add-on host rebooted or unplugged, network cut) - the stream would sit "connected"
+        # forever, delivering nothing, and the reconnect logic would never run.
+        return self._session.ws_connect(self._ws_url, headers=self._headers, heartbeat=_WS_HEARTBEAT_S)
