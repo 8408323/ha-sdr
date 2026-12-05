@@ -311,29 +311,45 @@ class DiscoveryRun:
         }
 
 
+def _mhz_to_hz(value: Any) -> float | None:
+    """A frequency field of rtl_433 (MHz) as finite Hz, or None if absent or unusable."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        # The *converted* value is what gets stored, and finite MHz does not imply finite Hz -
+        # 1e308 passes the input check and overflows to inf on the way out. int -> float can
+        # also raise OverflowError outright for a large enough integer, which would otherwise
+        # escape into the decoder's read loop and end it.
+        hz = float(value) * 1e6
+    except (OverflowError, ValueError):
+        return None
+    return hz if math.isfinite(hz) else None
+
+
 def _frequency_hz(
     device: dict[str, Any], configured: list[float], current_center_hz: float | None = None
 ) -> float | None:
     """The frequency this decode was heard on, in Hz.
 
-    Three sources, in descending order of directness: the row's own `freq` field when rtl_433
-    includes one; otherwise the last frequency it announced retuning to, which is the only thing
-    that distinguishes frequencies on a hopping run; otherwise the single configured frequency,
-    which needs no reporting to be known. A result whose frequency is unknown is one the user
-    cannot act on, so it is worth reaching for the indirect answers.
+    Four sources, in descending order of directness: the row's own `freq` field when rtl_433
+    includes one; for FSK decodes, which carry no `freq`, the two tones `freq1`/`freq2` they were
+    measured on (reported as their midpoint - the channel); otherwise the last frequency it
+    announced retuning to, which is the only thing that distinguishes frequencies on a hopping
+    run; otherwise the single configured frequency, which needs no reporting to be known. A result
+    whose frequency is unknown is one the user cannot act on, so it is worth reaching for the
+    indirect answers.
     """
-    freq_mhz = device.get("freq")
-    if isinstance(freq_mhz, (int, float)) and not isinstance(freq_mhz, bool):
-        try:
-            # The *converted* value is what gets stored, and finite MHz does not imply finite Hz -
-            # 1e308 passes the input check and overflows to inf on the way out. int -> float can
-            # also raise OverflowError outright for a large enough integer, which would otherwise
-            # escape into the decoder's read loop and end it.
-            hz = float(freq_mhz) * 1e6
-        except (OverflowError, ValueError):
-            hz = None
-        if hz is not None and math.isfinite(hz):
-            return hz
+    hz = _mhz_to_hz(device.get("freq"))
+    if hz is not None:
+        return hz
+    # Without this an FSK device (e.g. Somfy io-homecontrol, tones at 868.878 and 868.98 MHz) was
+    # reported at the tune point it happened to be heard from (868.70) instead of where it is.
+    tones = [t for t in (_mhz_to_hz(device.get("freq1")), _mhz_to_hz(device.get("freq2"))) if t is not None]
+    if tones:
+        # each tone divided first: summing two huge finite tones would overflow to inf
+        mid = sum(t / len(tones) for t in tones)
+        if math.isfinite(mid):
+            return mid
     if current_center_hz is not None:
         return current_center_hz
     if len(configured) == 1:
