@@ -346,7 +346,10 @@ def _frequency_hz(
     # reported at the tune point it happened to be heard from (868.70) instead of where it is.
     tones = [t for t in (_mhz_to_hz(device.get("freq1")), _mhz_to_hz(device.get("freq2"))) if t is not None]
     if tones:
-        return sum(tones) / len(tones)
+        # each tone divided first: summing two huge finite tones would overflow to inf
+        mid = sum(t / len(tones) for t in tones)
+        if math.isfinite(mid):
+            return mid
     if current_center_hz is not None:
         return current_center_hz
     if len(configured) == 1:
