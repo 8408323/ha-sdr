@@ -343,7 +343,7 @@ app = FastAPI(
     # Kept in step with the `version:` field in addon/sdr_hub/config.yaml - they describe the same
     # release, and a mismatch means /openapi.json and /docs advertise a different API version than
     # the Supervisor shows for the installed add-on. Bump both together.
-    version="0.2.0",
+    version="0.2.1",
     lifespan=lifespan,
 )
 @app.exception_handler(RequestValidationError)
