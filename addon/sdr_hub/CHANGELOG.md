@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Band scan.** A discovery can take a band (`band: {"preset": "eu_868"}`, or
+  `{"start_hz", "stop_hz", "step_hz"}`) instead of `frequencies_hz`. The add-on tiles the band
+  with tune points, and when the run ends its snapshot carries a `ranking`: one row per device or
+  secured network with a confidence (`confirmed` / `possible` / `noise`) and the reasons, separate
+  transmission count, activity over the run, and the frequency marked as `measured` (FSK) or
+  `tune_point` with its uncertainty, plus a list of frequencies clustered within 300 kHz. Plain
+  frequency-list discoveries are unchanged.
+
 ## 0.2.0
 
 **Update required for the SDR Hub panel.** Decoded events now carry a server-assigned

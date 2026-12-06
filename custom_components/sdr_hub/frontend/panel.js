@@ -1265,6 +1265,24 @@ const DISCOVERY_PRESETS = [
 // spread - they are set by how often the thing you are looking for transmits - and a plain number
 // box invites 30, which is shorter than the reporting interval of almost every sensor here and so
 // reliably produces an empty result that looks like an answer.
+// Named bands for a band scan. The keys are resolved by the add-on (band_scan.py BAND_PRESETS),
+// which owns the actual edges - only the labels are repeated here, for the picker.
+const BAND_SCAN_PRESETS = [
+  { key: "eu_433", label: "433 MHz ISM, EU" },
+  { key: "eu_868", label: "868 MHz SRD, EU" },
+  { key: "eu_ism", label: "All EU ISM/SRD (433 + 868 MHz)" },
+  { key: "us_315", label: "315 MHz, US (car remotes, TPMS)" },
+  { key: "us_915", label: "915 MHz ISM, US" },
+];
+
+// How a band-scan row's confidence is shown. "noise" rows stay listed, dimmed, so a user can see
+// why something they expected was rejected rather than wondering whether it was heard at all.
+const BAND_CONFIDENCE = {
+  confirmed: { label: "likely device", style: "" },
+  possible: { label: "possible", style: "opacity:.75;" },
+  noise: { label: "probably noise", style: "opacity:.5;" },
+};
+
 const DISCOVERY_DURATIONS = [
   { s: 60, label: "1 minute (quick check)" },
   { s: 90, label: "90 seconds (default)" },
@@ -3307,6 +3325,18 @@ class SdrHubPanel extends HTMLElement {
               </select></label>
               <button type="submit" style="${BTN}">Start listening</button>
             </div>
+            <div class="sdr-hub-form-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:flex-end;">
+              <label style="${LABEL}" title="Scan a whole band instead of exact frequencies. The add-on hops across the band and, when the scan ends, ranks which frequencies most likely have a device.">Or scan a band<select name="band_preset" data-band-select style="${INPUT}">
+                <option value="">No - use the frequencies above</option>
+                ${BAND_SCAN_PRESETS.map((b) => `<option value="${esc(b.key)}"${discoveryPrefs.band_preset === b.key ? " selected" : ""}>${esc(b.label)}</option>`).join("")}
+                <option value="custom"${discoveryPrefs.band_preset === "custom" ? " selected" : ""}>Custom band…</option>
+              </select></label>
+              <span data-band-custom style="display:${discoveryPrefs.band_preset === "custom" ? "contents" : "none"};">
+                <label style="${LABEL}">From MHz<input name="band_start_mhz" type="number" step="0.001" value="${esc(discoveryPrefs.band_start_mhz ?? "")}" style="${INPUT};width:110px"></label>
+                <label style="${LABEL}">To MHz<input name="band_stop_mhz" type="number" step="0.001" value="${esc(discoveryPrefs.band_stop_mhz ?? "")}" style="${INPUT};width:110px"></label>
+                <label style="${LABEL}" title="Distance between tune points. Blank picks 80% of the sample rate, so neighbouring capture windows overlap.">Step kHz (auto if blank)<input name="band_step_khz" type="number" min="25" step="1" placeholder="auto" value="${esc(discoveryPrefs.band_step_khz ?? "")}" style="${INPUT};width:130px"></label>
+              </span>
+            </div>
             <details id="sdr-hub-discovery-advanced" style="margin-bottom:12px;"${discoveryPrefs.advanced_open ? " open" : ""}>
               <summary style="cursor:pointer;font-size:.85rem;color:var(--secondary-text-color,#727272);">Advanced options</summary>
               <div class="sdr-hub-form-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
@@ -3435,6 +3465,9 @@ class SdrHubPanel extends HTMLElement {
     this.querySelector("#sdr-hub-add-sweep").addEventListener("submit", (ev) => this._onAddSweep(ev));
     this.querySelector("#sdr-hub-add-receiver").addEventListener("submit", (ev) => this._onAddReceiver(ev));
     this.querySelector("#sdr-hub-start-discovery").addEventListener("submit", (ev) => this._onStartDiscovery(ev));
+    this.querySelector("#sdr-hub-start-discovery [data-band-select]").addEventListener("change", () =>
+      this._syncBandFields(),
+    );
     this.querySelector("#sdr-hub-sweep-filter").addEventListener("input", (ev) => {
       this._sweepFilter = ev.target.value.trim().toLowerCase();
       this._applySweepFilter();
@@ -6508,12 +6541,28 @@ class SdrHubPanel extends HTMLElement {
         .filter((v) => Number.isInteger(v) && v > 0);
     const protocols = protocolList("protocols");
     const excludeProtocols = protocolList("exclude_protocols");
+    // A band replaces the frequency list rather than adding to it: the add-on plans the tune
+    // points itself, and rejects a request carrying both.
+    const bandPreset = String(form.get("band_preset") ?? "");
+    let band = null;
+    if (bandPreset === "custom") {
+      const startMhz = optionalNumber("band_start_mhz");
+      const stopMhz = optionalNumber("band_stop_mhz");
+      const stepKhz = optionalNumber("band_step_khz");
+      band = {
+        ...(startMhz !== undefined ? { start_hz: startMhz * 1e6 } : {}),
+        ...(stopMhz !== undefined ? { stop_hz: stopMhz * 1e6 } : {}),
+        ...(stepKhz !== undefined ? { step_hz: stepKhz * 1e3 } : {}),
+      };
+    } else if (bandPreset) {
+      band = { preset: bandPreset };
+    }
     try {
       const run = await this._callWS({
         type: "sdr_hub/start_discovery",
         dongle_serial: form.get("dongle_serial"),
         dongle_driver: this._selectedDongleDriver(formEl),
-        frequencies_hz: frequenciesHz,
+        ...(band ? { band } : { frequencies_hz: frequenciesHz }),
         duration_s: Number(form.get("duration_s")) || 90,
         hop_interval_s: Number(form.get("hop_interval_s")) || 10,
         ...(protocols.length ? { protocols } : {}),
@@ -6535,6 +6584,10 @@ class SdrHubPanel extends HTMLElement {
         protocols: form.get("protocols"),
         exclude_protocols: form.get("exclude_protocols"),
         ppm_error: form.get("ppm_error"),
+        band_preset: bandPreset,
+        band_start_mhz: form.get("band_start_mhz"),
+        band_stop_mhz: form.get("band_stop_mhz"),
+        band_step_khz: form.get("band_step_khz"),
         advanced_open: !!formEl.querySelector("#sdr-hub-discovery-advanced")?.open,
       });
       // Held locally rather than waiting for the first broadcast: a run over a quiet band may
@@ -6676,10 +6729,137 @@ class SdrHubPanel extends HTMLElement {
     for (const btn of el.querySelectorAll("[data-discovery-forget]")) {
       btn.addEventListener("click", () => this._onForgetDiscovery(btn.getAttribute("data-discovery-forget")));
     }
+    for (const btn of el.querySelectorAll("[data-band-use]")) {
+      btn.addEventListener("click", () => this._onUseBandFrequency(Number(btn.getAttribute("data-band-use"))));
+    }
+    for (const btn of el.querySelectorAll("[data-band-narrow]")) {
+      btn.addEventListener("click", () => this._onNarrowBand(Number(btn.getAttribute("data-band-narrow"))));
+    }
+  }
+
+  // Shows the custom band fields only when "Custom band" is picked.
+  _syncBandFields() {
+    const form = this.querySelector("#sdr-hub-start-discovery");
+    if (!form) return;
+    const select = form.querySelector("[data-band-select]");
+    const custom = form.querySelector("[data-band-custom]");
+    if (select && custom) custom.style.display = select.value === "custom" ? "contents" : "none";
+  }
+
+  // A ranked frequency is exactly what a receiver needs, so this fills the receiver form with it
+  // rather than starting anything: the user still picks the dongle and decides to commit.
+  _onUseBandFrequency(hz) {
+    const form = this.querySelector("#sdr-hub-add-receiver");
+    if (!form || !Number.isFinite(hz)) return;
+    const input = form.querySelector('[name="frequencies_mhz"]');
+    if (input) input.value = fmtMHz(hz);
+    const preset = form.querySelector("[data-preset-select]");
+    if (preset) preset.value = "";
+    form.scrollIntoView({ behavior: "smooth", block: "center" });
+    input?.focus();
+  }
+
+  // OOK decodes only say which tune point heard them, give or take half a capture window. The
+  // narrowing pass re-scans that window with a narrow capture (250k) and tighter steps; the step
+  // with the most transmissions then pins the device down. Fills the form rather than starting it,
+  // since a narrowing pass holds the dongle like any other scan.
+  _onNarrowBand(hz) {
+    const form = this.querySelector("#sdr-hub-start-discovery");
+    if (!form || !Number.isFinite(hz)) return;
+    const set = (name, value) => {
+      const input = form.querySelector(`[name="${name}"]`);
+      if (input) input.value = value;
+    };
+    set("band_preset", "custom");
+    set("band_start_mhz", ((hz - 500_000) / 1e6).toFixed(3));
+    set("band_stop_mhz", ((hz + 500_000) / 1e6).toFixed(3));
+    set("band_step_khz", "");
+    set("sample_rate_hz", "250000");
+    const advanced = form.querySelector("#sdr-hub-discovery-advanced");
+    if (advanced) advanced.open = true;
+    this._syncBandFields();
+    form.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  // The end-of-run ranking of a band scan: the answer to "which frequencies have a device".
+  _bandRankingSection(run) {
+    if (!run.band) return "";
+    const ranking = run.ranking;
+    if (!ranking) {
+      return run.finished
+        ? ""
+        : `<div style="font-size:.8rem;color:var(--secondary-text-color,#727272);margin-top:8px;">
+             The ranked frequency list appears when the scan ends. Whether something is a sensor
+             that is always there or a one-off burst can only be judged over the whole run.
+           </div>`;
+    }
+    const rows = ranking.devices || [];
+    if (!rows.length) return "";
+    const fmtFreq = (r) => {
+      if (!r.frequency_hz) return "—";
+      const mhz = `${fmtMHz(r.frequency_hz)} MHz`;
+      if (r.frequency_kind === "measured") return `${mhz} <span style="font-size:.75rem;color:var(--secondary-text-color,#727272);">measured</span>`;
+      const plusMinus = Math.round((r.frequency_uncertainty_hz || 0) / 1000);
+      return `${mhz} <span title="Heard while tuned here. OOK decoders do not report the frequency they measured, so the device is somewhere within ±${plusMinus} kHz. Use Narrow down to pin it." style="font-size:.75rem;color:var(--secondary-text-color,#727272);">tune point ±${plusMinus} kHz</span>`;
+    };
+    const fmtActivity = (r) => {
+      if (r.activity === "persistent") return "throughout the run";
+      if (r.activity === "part_of_run") {
+        const t = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        return `${t(r.first_seen)}–${t(r.last_seen)}`;
+      }
+      return "—";
+    };
+    const body = rows
+      .map((r) => {
+        const conf = BAND_CONFIDENCE[r.confidence] || BAND_CONFIDENCE.possible;
+        const what = r.secured
+          ? `${esc(r.label)} <span style="font-size:.75rem;color:var(--secondary-text-color,#727272);" title="Secured protocol: device ids are not stable, so this is one network. The device count comes from separate counter sequences.">${r.estimated_devices ? `~${esc(String(r.estimated_devices))} device${r.estimated_devices === 1 ? "" : "s"}` : "network"}</span>`
+          : esc(r.label);
+        const why = (r.reasons || []).length ? ` title="${esc(r.reasons.join("; "))}"` : "";
+        const actions = r.frequency_hz && r.confidence !== "noise"
+          ? `<button type="button" data-band-use="${esc(String(r.frequency_hz))}" style="${BTN_SECONDARY};padding:2px 8px;">Use in receiver</button>${
+              r.frequency_kind === "tune_point"
+                ? ` <button type="button" data-band-narrow="${esc(String(r.frequency_hz))}" style="${BTN_SECONDARY};padding:2px 8px;">Narrow down</button>`
+                : ""
+            }`
+          : "";
+        return `<tr style="${conf.style}">
+          <td style="padding:2px 6px 2px 0;">${fmtFreq(r)}</td>
+          <td style="padding:2px 6px;">${what}</td>
+          <td style="padding:2px 6px;" title="Separate transmissions; frame repeats within a second count once">${esc(String(r.transmissions))}×</td>
+          <td style="padding:2px 6px;"${why}>${esc(conf.label)}${(r.reasons || []).length ? " ⓘ" : ""}</td>
+          <td style="padding:2px 6px;">${esc(fmtActivity(r))}</td>
+          <td style="padding:2px 0 2px 6px;white-space:nowrap;">${actions}</td>
+        </tr>`;
+      })
+      .join("");
+    return `
+      <div style="margin-top:10px;">
+        <strong style="font-size:.85rem;">Most likely device frequencies</strong>
+        <table style="width:100%;border-collapse:collapse;font-size:.85rem;margin-top:4px;">
+          <thead><tr style="text-align:left;color:var(--secondary-text-color,#727272);">
+            <th style="padding:2px 6px 2px 0;">Frequency</th>
+            <th style="padding:2px 6px;">Decoded as</th>
+            <th style="padding:2px 6px;">Heard</th>
+            <th style="padding:2px 6px;">Confidence</th>
+            <th style="padding:2px 6px;">Active</th>
+            <th></th>
+          </tr></thead>
+          <tbody>${body}</tbody>
+        </table>
+        <div style="font-size:.78rem;color:var(--secondary-text-color,#727272);margin-top:6px;">
+          Ranked by separate transmissions, physically plausible readings, a stable id and how densely
+          each was heard - never by signal strength, which ranked a real thermometer below noise in testing.
+          Hover a confidence for the reason.
+        </div>
+      </div>`;
   }
 
   _discoveryCard(run) {
-    const freqs = (run.frequencies_hz || []).map((hz) => `${fmtMHz(hz)} MHz`).join(", ");
+    const freqs = run.band
+      ? `${run.band.label || "Band scan"} · ${(run.frequencies_hz || []).length} tune points`
+      : (run.frequencies_hz || []).map((hz) => `${fmtMHz(hz)} MHz`).join(", ");
     // A result cannot be read without the settings that produced it: "nothing heard" means
     // something quite different at automatic gain across five frequencies than at fixed gain on
     // one, and a protocol-restricted scan cannot see anything outside its list by construction.
@@ -6740,7 +6920,7 @@ class SdrHubPanel extends HTMLElement {
           ${running ? `<button type="button" data-discovery-stop="${esc(run.id)}" style="${BTN}">Stop now</button>` : ""}
           <button type="button" data-discovery-forget="${esc(run.id)}" style="${BTN_DANGER}">Dismiss</button>
         </div>
-        ${body}${note}
+        ${body}${this._bandRankingSection(run)}${note}
       </div>`;
   }
 

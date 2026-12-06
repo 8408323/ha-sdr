@@ -28,6 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from band_scan import BAND_SCAN_DEFAULT_SAMPLE_RATE_HZ, BandScanAggregator
 from constants import DEFAULT_HOP_INTERVAL_S, DISCOVERY_MAX_DEVICES
 from decode import ReceiverConfig, Rtl433Decoder
 
@@ -85,6 +86,9 @@ class DiscoveryConfig:
     sample_rate_hz: float | None = None
     exclude_protocols: list[int] = field(default_factory=list)
     ppm_error: int | None = None
+    # Set for a band scan (see band_scan.py): the resolved band - label, ranges and step - that
+    # `frequencies_hz` was planned from.
+    band: dict[str, Any] | None = None
 
 
 class DiscoveryRun:
@@ -126,6 +130,15 @@ class DiscoveryRun:
         # reported at an unknown frequency - which is the one fact needed to act on the result.
         self._current_center_hz: float | None = None
         self._teardown_task: asyncio.Task | None = None
+        self.finished_at: float | None = None
+        # A band scan also keeps per-transmission evidence for its end-of-run ranking. The plain
+        # device list above stays as it is: it is the live view while the run is still going.
+        self._band_aggregator: BandScanAggregator | None = None
+        if config.band is not None:
+            self._band_aggregator = BandScanAggregator(
+                sample_rate_hz=config.sample_rate_hz or BAND_SCAN_DEFAULT_SAMPLE_RATE_HZ,
+                max_groups=DISCOVERY_MAX_DEVICES,
+            )
 
     async def start(self) -> None:
         self._decoder = Rtl433Decoder(
@@ -177,6 +190,11 @@ class DiscoveryRun:
         key = discovered_device_key(device)
         existing = self._devices.get(key)
         now = time.time()
+        if self._band_aggregator is not None and not self.finished:
+            tune_hz = self._current_center_hz
+            if tune_hz is None and len(self.config.frequencies_hz) == 1:
+                tune_hz = float(self.config.frequencies_hz[0])
+            self._band_aggregator.add(device, now, tune_hz, _sample_fields(device))
         if existing is None:
             if len(self._devices) >= DISCOVERY_MAX_DEVICES:
                 # Recorded once rather than logged per decode: a band busy enough to hit this cap
@@ -257,6 +275,7 @@ class DiscoveryRun:
             await asyncio.shield(self._teardown_task)
             return
         self.finished = True
+        self.finished_at = time.time()
         self._revision += 1
         # Not cancelled when finish() is running *inside* it, which is the normal ending: the
         # deadline fires, _await_deadline awaits finish(), and cancelling the task here would
@@ -307,7 +326,19 @@ class DiscoveryRun:
             # almost always the one being looked for, and a single stray decode from a
             # neighbour's sensor should not head the list.
             "devices": sorted(self._devices.values(), key=lambda d: (-d["count"], str(d["model"]))),
+            "band": self.config.band,
+            # Computed only once the run is over: whether something is a persistent sensor or
+            # noise depends on its spread over the whole run, and a device that has just switched
+            # on is indistinguishable from a burst until then. Streaming a verdict mid-run would
+            # report a conclusion the run has not reached.
+            "ranking": self._ranking(),
         }
+
+    def _ranking(self) -> dict[str, Any] | None:
+        if self._band_aggregator is None or not self.finished:
+            return None
+        elapsed = (self.finished_at or time.time()) - self.started_at
+        return self._band_aggregator.rank(elapsed)
 
 
 def _mhz_to_hz(value: Any) -> float | None:

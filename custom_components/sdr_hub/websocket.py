@@ -165,7 +165,19 @@ async def ws_remove_receiver(hass: HomeAssistant, connection, msg) -> None:
         vol.Required("dongle_serial"): str,
         # See ws_add_receiver - same optional disambiguator, same reasoning.
         vol.Optional("dongle_driver"): vol.Any(str, None),
-        vol.Required("frequencies_hz"): [vol.Coerce(float)],
+        # One of the two: exact frequencies, or a band the add-on tiles with tune points and ranks
+        # at the end of the run (a band scan). The add-on rejects both or neither with a message
+        # naming the problem, so the choice is not re-validated here.
+        vol.Optional("frequencies_hz"): [vol.Coerce(float)],
+        vol.Optional("band"): vol.Any(
+            {
+                vol.Optional("preset"): str,
+                vol.Optional("start_hz"): vol.Coerce(float),
+                vol.Optional("stop_hz"): vol.Coerce(float),
+                vol.Optional("step_hz"): vol.Coerce(float),
+            },
+            None,
+        ),
         vol.Optional("protocols", default=[]): [int],
         vol.Optional("hop_interval_s", default=10): vol.All(int, vol.Range(min=0, min_included=False)),
         # Bounds duplicated from the add-on's DiscoveryCreate rather than left to it. The add-on
