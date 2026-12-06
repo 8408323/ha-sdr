@@ -3,6 +3,8 @@ from __future__ import annotations
 import math
 from enum import Enum
 
+from pydantic import BaseModel, Field, model_validator
+
 from constants import (
     DEFAULT_DISCOVERY_DURATION_S,
     DEFAULT_GAIN_DB,
@@ -18,7 +20,6 @@ from constants import (
     MIN_DISCOVERY_GAIN_DB,
     MIN_DISCOVERY_SAMPLE_RATE_HZ,
 )
-from pydantic import BaseModel, Field, model_validator
 
 
 class EntityStatus(str, Enum):

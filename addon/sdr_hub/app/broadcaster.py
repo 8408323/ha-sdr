@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 import logging
+import uuid
+
+from fastapi import WebSocket
 
 from constants import WS_SEND_QUEUE_MAXSIZE
-from fastapi import WebSocket
 
 _LOGGER = logging.getLogger(__name__)
 

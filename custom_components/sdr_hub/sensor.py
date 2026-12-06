@@ -4,7 +4,7 @@ import logging
 import math
 import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
@@ -578,7 +578,7 @@ class SdrHubDecodedSensor(SensorEntity):
     def __init__(self, entry: ConfigEntry, device: dict[str, Any], field: str, value: float) -> None:
         self._field = field
         self._attr_native_value = value
-        self._last_seen = datetime.now(timezone.utc)
+        self._last_seen = datetime.now(UTC)
         key = decoded_device_key(device)
         self._attr_unique_id = f"{entry.entry_id}_{key}_{field}"
         # Underscores read as word breaks in HA's UI, and rtl_433 field names are snake_case.
@@ -601,7 +601,7 @@ class SdrHubDecodedSensor(SensorEntity):
     def update_reading(self, value: float, device: dict[str, Any]) -> None:
         """Applies a newer reading from the live stream."""
         self._attr_native_value = value
-        self._last_seen = datetime.now(timezone.utc)
+        self._last_seen = datetime.now(UTC)
         # Guarded: an entity that has been created but not yet added to hass has no way to write
         # state, and doing so raises rather than being ignored.
         if self.hass is not None:

@@ -15,8 +15,8 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 
 from .api import SdrHubApiError
-from .coordinator import sanitize_discovery_snapshot
 from .const import DOMAIN
+from .coordinator import sanitize_discovery_snapshot
 
 _LOGGER = logging.getLogger(__name__)
 

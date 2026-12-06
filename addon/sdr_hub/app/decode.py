@@ -5,8 +5,8 @@ import json
 import logging
 import re
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 from constants import DEFAULT_HOP_INTERVAL_S, STDERR_TAIL_LINES
 
@@ -168,7 +168,7 @@ class Rtl433Decoder:
             pass
         try:
             await asyncio.wait_for(self._process.wait(), timeout=5)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             try:
                 self._process.kill()
             except ProcessLookupError:
