@@ -1,0 +1,27 @@
+version: 2
+updates:
+  # The add-on image's Python dependencies (installed from requirements.txt in the Dockerfile).
+  - package-ecosystem: "pip"
+    directory: "/addon/sdr_hub"
+    schedule:
+      interval: "weekly"
+    groups:
+      addon:
+        patterns: ["*"]
+
+  # Dev tooling: ruff, pytest and the add-on's dependencies as the tests import them.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      dev-dependencies:
+        patterns: ["*"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]
