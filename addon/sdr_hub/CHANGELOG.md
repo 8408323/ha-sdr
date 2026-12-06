@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - **Band scan.** A discovery can take a band (`band: {"preset": "eu_868"}`, or
   `{"start_hz", "stop_hz", "step_hz"}`) instead of `frequencies_hz`. The add-on tiles the band
