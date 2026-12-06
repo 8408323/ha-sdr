@@ -8,6 +8,7 @@ import os
 import threading
 import time
 import uuid
+import zlib
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -29,6 +30,24 @@ _LOGGER = logging.getLogger("sdr_hub")
 # Highest event `seq` handed out, persisted so the counter can be seeded above it after a
 # restart. Alongside /data/api_token (see auth.py) - the add-on's existing durable-state path.
 SEQ_HIGH_WATER_PATH = Path("/data/event_seq")
+# The checkpoint is a small ring of fixed-size slots, written in place, rather than a file that is
+# rewritten through a temp file and a rename. The rename approach needs a fresh block for the temp
+# file on every checkpoint, so it failed exactly when /data filled up - and a full disk is a
+# normal state for a long-running add-on, not an exotic one (issue #13). The ring is preallocated
+# once at startup; after that every checkpoint overwrites bytes that already exist on disk and
+# needs no new space at all.
+#
+# Two slots, each on its own 4 KiB block so a torn write can only ever damage the slot being
+# written. Each holds one fixed-width record - the reserved value and a CRC32 over it - and the
+# writer always overwrites the slot holding the lower (older) value, first-in first-out. Reading
+# takes the highest value among slots whose checksum is valid, so if power is lost mid-write the
+# other slot still holds the previous reservation.
+SEQ_SLOT_COUNT = 2
+SEQ_SLOT_SIZE = 4096
+SEQ_FILE_SIZE = SEQ_SLOT_COUNT * SEQ_SLOT_SIZE
+_SEQ_RECORD_MAGIC = b"SDRSEQ1"
+# "SDRSEQ1 <20-digit value> <8-hex crc32>\n" - fixed width, so every write is the same length.
+_SEQ_RECORD_LEN = len(_SEQ_RECORD_MAGIC) + 1 + 20 + 1 + 8 + 1
 # Persisting on literally every decode would mean a file write per received packet. Events are
 # only ever compared against *other* events, so the sequence needs to be non-decreasing, not
 # gap-free - checkpointing every Nth value and seeding from (checkpoint + N) after a restart
@@ -60,19 +79,109 @@ _seq_reservation_warned = False
 # critical section yield for long enough to make that interleaving realistic - after which the
 # lower job can land last and replace both the file and the mark with its lower value.
 _seq_checkpoint_lock = threading.Lock()
+# Whether SEQ_HIGH_WATER_PATH is a ring that checkpoints can overwrite in place. False until
+# startup has confirmed or created one; while False (e.g. /data was full or read-only at startup)
+# every checkpoint retries creating it.
+_seq_ring_ready = False
+
+
+def _encode_seq_record(value: int) -> bytes:
+    body = _SEQ_RECORD_MAGIC + b" " + f"{value:020d}".encode()
+    return body + b" " + f"{zlib.crc32(body):08x}".encode() + b"\n"
+
+
+def _decode_seq_record(raw: bytes) -> int | None:
+    """The value in one slot, or None if the slot is empty, torn or corrupt."""
+    record = raw[:_SEQ_RECORD_LEN]
+    if len(record) != _SEQ_RECORD_LEN or not record.startswith(_SEQ_RECORD_MAGIC + b" "):
+        return None
+    body, crc = record[:-10], record[-9:-1]
+    try:
+        if record[-10:-9] != b" " or record[-1:] != b"\n" or int(crc, 16) != zlib.crc32(body):
+            return None
+        return int(body[len(_SEQ_RECORD_MAGIC) + 1 :])
+    except ValueError:
+        return None
+
+
+def _read_seq_slots(data: bytes) -> list[int | None]:
+    return [_decode_seq_record(data[i * SEQ_SLOT_SIZE : (i + 1) * SEQ_SLOT_SIZE]) for i in range(SEQ_SLOT_COUNT)]
+
+
+def read_seq_checkpoint(path: Path) -> int:
+    """The stored reservation: the highest valid slot, or a pre-ring plain-text value. 0 if none.
+
+    The plain-text form is what add-ons before the ring wrote. It is still read so an upgrade
+    keeps its reservation; the first checkpoint after startup rewrites the file as a ring.
+    """
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return 0
+    if len(data) == SEQ_FILE_SIZE:
+        valid = [v for v in _read_seq_slots(data) if v is not None]
+        if valid:
+            return max(valid)
+    try:
+        return int(data.decode("ascii").strip() or 0)
+    except (UnicodeDecodeError, ValueError):
+        # Neither a ring with a valid slot nor a legacy value - fall back to the clock alone.
+        return 0
+
+
+def _create_seq_ring(reserved: int) -> None:
+    """Writes a fresh, fully allocated ring holding `reserved`. The only write that needs space.
+
+    Built in a temp file and renamed into place, so a failure here - a disk already full at
+    startup - leaves whatever was there before, including a legacy plain-text checkpoint, intact.
+    """
+    SEQ_HIGH_WATER_PATH.parent.mkdir(parents=True, exist_ok=True)
+    image = bytearray(SEQ_FILE_SIZE)
+    image[0:_SEQ_RECORD_LEN] = _encode_seq_record(reserved)
+    tmp = SEQ_HIGH_WATER_PATH.with_suffix(".tmp")
+    with open(tmp, "wb") as fh:
+        fh.write(image)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, SEQ_HIGH_WATER_PATH)
+    dir_fd = os.open(str(SEQ_HIGH_WATER_PATH.parent), os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def _write_seq_ring_slot(reserved: int) -> bool:
+    """Overwrites the older slot in place. False if there is no usable ring to write into.
+
+    Opened r+b: never creates, never truncates, never renames - so it needs no free space.
+    """
+    try:
+        fh = open(SEQ_HIGH_WATER_PATH, "r+b")
+    except FileNotFoundError:
+        return False
+    with fh:
+        data = fh.read(SEQ_FILE_SIZE)
+        if len(data) != SEQ_FILE_SIZE:
+            return False
+        slots = _read_seq_slots(data)
+        # The FIFO: replace the oldest. An empty or corrupt slot counts as oldest of all, so a
+        # torn write is the first thing to be overwritten and the newest good value survives.
+        target = min(range(SEQ_SLOT_COUNT), key=lambda i: -1 if slots[i] is None else slots[i])
+        fh.seek(target * SEQ_SLOT_SIZE)
+        fh.write(_encode_seq_record(reserved))
+        fh.flush()
+        os.fsync(fh.fileno())
+    return True
 
 
 def resolve_seq_seed() -> int:
     """Seeds the event counter above both the wall clock and anything already handed out."""
+    global _seq_ring_ready
     now_ms = int(time.time() * 1000)
-    stored = 0
-    try:
-        if SEQ_HIGH_WATER_PATH.exists():
-            stored = int(SEQ_HIGH_WATER_PATH.read_text().strip() or 0)
-    except (OSError, ValueError):
-        # Unreadable/corrupt checkpoint - fall back to the clock alone. Worst case is the
-        # pre-existing behaviour, not a crash on startup.
-        stored = 0
+    # An unreadable or corrupt checkpoint reads as 0 - fall back to the clock alone. Worst case is
+    # the pre-existing behaviour, not a crash on startup.
+    stored = read_seq_checkpoint(SEQ_HIGH_WATER_PATH)
     # `stored` is already a reservation above every issued value, so it is used directly rather
     # than with another interval added on top.
     seed = max(now_ms, stored)
@@ -80,8 +189,21 @@ def resolve_seq_seed() -> int:
     # hot path, so the blocking write is fine here and is what closes the kill-before-checkpoint
     # window. Any later restart seeds at or above this, so a reissue is impossible even if the
     # process dies before its first runtime checkpoint completes.
+    #
+    # This is also where the ring is created (or a legacy plain-text file converted): a file that
+    # is not already a ring of the right size is rebuilt before anything is written in place, so
+    # the space it needs is claimed at startup rather than discovered missing later.
+    with _seq_checkpoint_lock:
+        _seq_ring_ready = _is_seq_ring(SEQ_HIGH_WATER_PATH)
     _write_seq_checkpoint(seed)
     return seed
+
+
+def _is_seq_ring(path: Path) -> bool:
+    try:
+        return path.stat().st_size == SEQ_FILE_SIZE and any(v is not None for v in _read_seq_slots(path.read_bytes()))
+    except OSError:
+        return False
 
 
 def _write_seq_checkpoint(seq: int) -> None:
@@ -98,34 +220,20 @@ def _write_seq_checkpoint(seq: int) -> None:
 
 
 def _write_seq_checkpoint_locked(seq: int) -> None:
-    global _seq_high_water_written, _seq_scheduled_high_water, _seq_reservation_warned
+    global _seq_high_water_written, _seq_scheduled_high_water, _seq_reservation_warned, _seq_ring_ready
     # Reserve ahead of the issued value - see SEQ_RESERVE_AHEAD's comment.
     reserved = seq + SEQ_RESERVE_AHEAD
     try:
-        SEQ_HIGH_WATER_PATH.parent.mkdir(parents=True, exist_ok=True)
-        # Written to a temp file and atomically renamed rather than written in place. write_text
-        # truncates first, so a crash or power loss mid-write can leave the checkpoint empty or
-        # partial - which resolve_seq_seed treats as invalid and falls back to the wall clock,
-        # silently forfeiting the durability guarantee this exists for at exactly the moment a
-        # backward clock correction would need it. os.replace is atomic on POSIX, so an
-        # interrupted write leaves the *previous* valid high-water mark intact.
-        tmp = SEQ_HIGH_WATER_PATH.with_suffix(".tmp")
-        # fsync the file before the rename and the directory after it. os.replace is atomic with
-        # respect to *observers* - nobody sees a half-written file - but atomicity is not
-        # durability: after a power loss the data blocks or the new directory entry may simply
-        # never have reached disk, leaving the checkpoint missing or full of zeros. That degrades
-        # to clock-seeding, which is exactly the case this checkpoint exists to survive.
-        with open(tmp, "w") as fh:
-            fh.write(str(reserved))
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, SEQ_HIGH_WATER_PATH)
-        dir_fd = os.open(str(SEQ_HIGH_WATER_PATH.parent), os.O_RDONLY)
-        try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
-        # Advanced only after the rename actually lands. Setting it up front meant a transient
+        # In place into the older ring slot - see SEQ_SLOT_COUNT's comment. A torn write damages
+        # only that slot's checksum, and the read then falls back to the other, previous, slot -
+        # the same guarantee the old temp-file-and-rename gave, without needing a new block.
+        # The fsync inside is what makes the reservation durable rather than merely visible.
+        if not (_seq_ring_ready and _write_seq_ring_slot(reserved)):
+            # No ring yet (startup, a legacy plain-text file, or one that could not be created
+            # earlier): build it. This is the only write that needs free space.
+            _create_seq_ring(reserved)
+            _seq_ring_ready = True
+        # Advanced only after the write actually lands. Setting it up front meant a transient
         # failure silently suppressed the next SEQ_CHECKPOINT_INTERVAL retries even once /data
         # became writable again - so the last durable checkpoint could fall further behind than
         # one interval, and the `stored + INTERVAL` seed would then overlap sequence values
@@ -133,8 +241,11 @@ def _write_seq_checkpoint_locked(seq: int) -> None:
         _seq_high_water_written = reserved
         _seq_reservation_warned = False
     except OSError:
-        # Read-only or full /data - ordering degrades to the previous clock-seeded behaviour
-        # rather than failing the decode over a checkpoint write. The retry baseline is advanced
+        # Read-only /data, or a ring that could never be created because /data was already full
+        # at startup - a full disk *after* startup no longer lands here, since slot writes need no
+        # space. Ordering degrades to the previous clock-seeded behaviour rather than failing the
+        # decode over a checkpoint write: availability over durability, decided in issue #13.
+        # The retry baseline is advanced
         # to this attempt, NOT rolled back to the durable mark: rolling back made the very next
         # decode satisfy the interval test again (after a failure at written+100 the next seq is
         # already written+101), so a persistently failing /data had a high-rate receiver
@@ -147,7 +258,7 @@ def _write_seq_checkpoint_locked(seq: int) -> None:
 def record_seq_high_water(loop: asyncio.AbstractEventLoop, seq: int) -> None:
     """Ensures `seq` is covered by a durable reservation before its caller broadcasts it.
 
-    The write plus two fsyncs are normally pushed to a worker thread. on_device is called straight
+    The slot write and its fsync are normally pushed to a worker thread. on_device is called straight
     from Rtl433Decoder._read_loop, which is an asyncio task on the main loop - doing blocking file
     I/O there would stall everything else the loop is running, including the WebSocket writers and
     the HTTP API, for as long as /data takes to sync.
