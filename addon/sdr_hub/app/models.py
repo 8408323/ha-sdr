@@ -5,6 +5,14 @@ from enum import Enum
 
 from pydantic import BaseModel, Field, model_validator
 
+from band_scan import (
+    BAND_PRESETS,
+    BAND_SCAN_DEFAULT_SAMPLE_RATE_HZ,
+    MAX_BAND_TUNE_POINTS,
+    MIN_BAND_STEP_HZ,
+    default_step_hz,
+    plan_tune_points,
+)
 from constants import (
     DEFAULT_DISCOVERY_DURATION_S,
     DEFAULT_GAIN_DB,
@@ -95,18 +103,60 @@ class Receiver(ReceiverCreate):
     status: EntityStatus = EntityStatus.RUNNING
 
 
+class BandSpec(BaseModel):
+    """A band to scan instead of exact frequencies: a named preset, or a custom start/stop.
+
+    `label`, `ranges` and `step_hz` are filled in by validation, so a run's snapshot always says
+    exactly what was tiled - including when the caller only named a preset.
+    """
+
+    preset: str | None = None
+    start_hz: float | None = None
+    stop_hz: float | None = None
+    step_hz: float | None = Field(default=None, ge=MIN_BAND_STEP_HZ)
+    label: str | None = None
+    ranges: list[tuple[float, float]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate(self) -> BandSpec:
+        if self.preset is not None:
+            if self.start_hz is not None or self.stop_hz is not None:
+                raise ValueError("band: give either a preset or start_hz/stop_hz, not both")
+            preset = BAND_PRESETS.get(self.preset)
+            if preset is None:
+                raise ValueError(f"band: unknown preset {self.preset!r} (known: {', '.join(BAND_PRESETS)})")
+            self.label = preset["label"]
+            self.ranges = list(preset["ranges"])
+            return self
+        if self.start_hz is None or self.stop_hz is None:
+            raise ValueError("band: needs a preset or both start_hz and stop_hz")
+        for value in (self.start_hz, self.stop_hz):
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError("band: start_hz and stop_hz must be positive finite numbers")
+        if self.stop_hz <= self.start_hz:
+            raise ValueError("band: stop_hz must be greater than start_hz")
+        self.label = self.label or f"{self.start_hz / 1e6:.3f}-{self.stop_hz / 1e6:.3f} MHz"
+        self.ranges = [(self.start_hz, self.stop_hz)]
+        return self
+
+
 class DiscoveryCreate(BaseModel):
     """A time-boxed listen that reports what is transmitting without creating any entity.
 
     Shares ReceiverCreate's shape deliberately - same dongle selection, same frequency list, same
     protocol filter - because the natural next step after a discovery is starting a receiver on
     one of its results, and a user should not have to re-express the same thing differently.
+
+    Either `frequencies_hz` or `band` is given. A band is turned into tune points here, so every
+    later stage - the duration check below, the rtl_433 command line - sees an ordinary frequency
+    list and needs no band-specific path.
     """
 
     dongle_serial: str
     # See ReceiverCreate.dongle_driver - same optional disambiguator, same reasoning.
     dongle_driver: str | None = None
-    frequencies_hz: list[float] = Field(..., min_length=1)
+    frequencies_hz: list[float] = Field(default_factory=list)
+    band: BandSpec | None = None
     protocols: list[int] = Field(default_factory=list)
     hop_interval_s: int = DEFAULT_HOP_INTERVAL_S
     # Bounded on both ends rather than merely defaulted. Below the minimum the answer is
@@ -130,6 +180,23 @@ class DiscoveryCreate(BaseModel):
 
     @model_validator(mode="after")
     def _validate(self) -> DiscoveryCreate:
+        if self.band is not None:
+            if self.frequencies_hz:
+                raise ValueError("give either frequencies_hz or band, not both")
+            # Passed to rtl_433 explicitly: the tune-point spacing is derived from the capture
+            # width, and leaving the rate to rtl_433 could open gaps between tune points.
+            if self.sample_rate_hz is None:
+                self.sample_rate_hz = BAND_SCAN_DEFAULT_SAMPLE_RATE_HZ
+            if self.band.step_hz is None:
+                self.band.step_hz = default_step_hz(self.sample_rate_hz)
+            self.frequencies_hz = plan_tune_points(self.band.ranges, self.band.step_hz)
+            if len(self.frequencies_hz) > MAX_BAND_TUNE_POINTS:
+                raise ValueError(
+                    f"band needs {len(self.frequencies_hz)} tune points at a {self.band.step_hz / 1e3:.0f} kHz "
+                    f"step; the limit is {MAX_BAND_TUNE_POINTS} - use a narrower band or a larger step"
+                )
+        elif not self.frequencies_hz:
+            raise ValueError("frequencies_hz must list at least one frequency (or give a band)")
         _validate_rtl433_params(self.frequencies_hz, self.hop_interval_s)
         # rtl_433 visits the frequencies in turn, dwelling hop_interval_s on each, so a run has to
         # last at least one full cycle or some frequencies are never listened to at all. That

@@ -209,6 +209,7 @@ class DeviceManager:
                 sample_rate_hz=cfg.sample_rate_hz,
                 exclude_protocols=cfg.exclude_protocols,
                 ppm_error=cfg.ppm_error,
+                band=cfg.band.model_dump() if cfg.band is not None else None,
             ),
             on_update=self._on_discovery,
             on_finished=lambda: self._on_discovery_finished(discovery_id, driver, cfg.dongle_serial),

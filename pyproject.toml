@@ -45,6 +45,7 @@ ignore = [
 # the container), so ruff cannot tell them from third-party packages without being told.
 known-first-party = [
     "auth",
+    "band_scan",
     "broadcaster",
     "constants",
     "decode",

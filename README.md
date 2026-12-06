@@ -9,6 +9,16 @@ RTL2832U-based). Not just a scanner — a general SDR hub for HA/HAOS:
 - **Configurable receivers** — add fixed-frequency receivers from the
   frontend (known ISM-band devices via `rtl_433` today; other demod types
   later), each becoming its own Home Assistant entities.
+- **Discover devices / band scan** — listen without creating entities to see
+  what is transmitting. Give exact frequencies, or scan a whole band (e.g.
+  "868 MHz SRD, EU"): the add-on hops across it and, when the scan ends,
+  ranks which frequencies most likely have a device. The ranking counts
+  separate transmissions (frame repeats count once), rejects physically
+  impossible readings and ids that cannot be told apart from noise, uses how
+  densely a device was heard over the run, groups secured io-homecontrol
+  frames per network, and never uses signal strength. Each row says whether
+  its frequency was measured (FSK) or is only the tune point it was heard at
+  (OOK), with a "Narrow down" pass for the latter.
 - **API for other HACS integrations/add-ons** — the hub is meant to be a
   shared resource other custom components can depend on and drive, the same
   way integrations like `mqtt` or `usb` are, not a closed single-purpose tool.
@@ -104,6 +114,8 @@ addon/sdr_hub/                  # HA Add-on: config.yaml, Dockerfile, API server
     main.py                     # FastAPI app: REST (receivers/devices, /docs) + WebSocket stream
     scanner.py                  # SoapySDR FFT sweep engine
     decode.py                   # rtl_433 wrapper for known-device decoding
+    discovery.py                # time-boxed listen that creates no entities
+    band_scan.py                # band scan: tune-point planning + end-of-run ranking
     device_manager.py           # receiver/capture-window pool over N dongles
 custom_components/sdr_hub/      # HACS integration
   frontend/panel.js             # the navbar panel (waterfall + receiver editor)
