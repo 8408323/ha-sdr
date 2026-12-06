@@ -190,9 +190,7 @@ class SoapySweeper:
 
                 self._late_stop_watcher = threading.Thread(target=_watch, daemon=True)
                 self._late_stop_watcher.start()
-            raise SweepStopTimeoutError(
-                f"sweep thread did not exit within {timeout}s; dongle may still be claimed"
-            )
+            raise SweepStopTimeoutError(f"sweep thread did not exit within {timeout}s; dongle may still be claimed")
         self._thread = None
 
     def _run(self, config: SweepConfig) -> None:

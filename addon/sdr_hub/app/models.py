@@ -121,12 +121,8 @@ class DiscoveryCreate(BaseModel):
     # Optional overrides. None is not a sentinel for a default here - it means "do not pass the
     # flag at all", which is genuinely different from passing any value, since rtl_433's own
     # behaviour is automatic gain and a decoder-dependent sample rate.
-    gain_db: float | None = Field(
-        default=None, ge=MIN_DISCOVERY_GAIN_DB, le=MAX_DISCOVERY_GAIN_DB
-    )
-    sample_rate_hz: float | None = Field(
-        default=None, ge=MIN_DISCOVERY_SAMPLE_RATE_HZ, le=MAX_DISCOVERY_SAMPLE_RATE_HZ
-    )
+    gain_db: float | None = Field(default=None, ge=MIN_DISCOVERY_GAIN_DB, le=MAX_DISCOVERY_GAIN_DB)
+    sample_rate_hz: float | None = Field(default=None, ge=MIN_DISCOVERY_SAMPLE_RATE_HZ, le=MAX_DISCOVERY_SAMPLE_RATE_HZ)
     # Decoders to switch off, leaving the rest enabled - the opposite question to `protocols`.
     exclude_protocols: list[int] = Field(default_factory=list)
     ppm_error: int | None = Field(default=None, ge=-MAX_PPM_ERROR, le=MAX_PPM_ERROR)

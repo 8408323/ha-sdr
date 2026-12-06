@@ -184,8 +184,7 @@ class DiscoveryRun:
                 if not self._truncated:
                     self._truncated = True
                     _LOGGER.warning(
-                        "discovery %s reached the %d-device cap; further new devices are ignored "
-                        "for this run",
+                        "discovery %s reached the %d-device cap; further new devices are ignored for this run",
                         self.id,
                         DISCOVERY_MAX_DEVICES,
                     )

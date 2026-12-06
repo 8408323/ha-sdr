@@ -160,9 +160,7 @@ class SdrHubCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Polls the add-on's snapshot state and relays its live WebSocket events to listeners."""
 
     def __init__(self, hass: HomeAssistant, api: SdrHubApiClient, config_entry: "SdrHubConfigEntry") -> None:
-        super().__init__(
-            hass, _LOGGER, config_entry=config_entry, name="sdr_hub", update_interval=UPDATE_INTERVAL
-        )
+        super().__init__(hass, _LOGGER, config_entry=config_entry, name="sdr_hub", update_interval=UPDATE_INTERVAL)
         self.api = api
         # Identifies *this* coordinator instance. A full Home Assistant restart builds a new one,
         # so a panel that sees a different id across a reconnect knows the add-on event stream was

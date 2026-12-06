@@ -177,9 +177,7 @@ async def ws_remove_receiver(hass: HomeAssistant, connection, msg) -> None:
         # has to survive the round trip: the add-on omits the rtl_433 flag entirely when it is
         # None, and no numeric default reproduces automatic gain or a decoder-chosen sample rate.
         vol.Optional("gain_db"): vol.Any(vol.All(vol.Coerce(float), vol.Range(min=0, max=50)), None),
-        vol.Optional("sample_rate_hz"): vol.Any(
-            vol.All(vol.Coerce(float), vol.Range(min=200000, max=3200000)), None
-        ),
+        vol.Optional("sample_rate_hz"): vol.Any(vol.All(vol.Coerce(float), vol.Range(min=200000, max=3200000)), None),
         vol.Optional("exclude_protocols", default=[]): [int],
         vol.Optional("ppm_error"): vol.Any(vol.All(int, vol.Range(min=-1000, max=1000)), None),
     }
@@ -208,9 +206,7 @@ async def ws_start_discovery(hass: HomeAssistant, connection, msg) -> None:
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command(
-    {vol.Required("type"): "sdr_hub/stop_discovery", vol.Required("discovery_id"): str}
-)
+@websocket_api.websocket_command({vol.Required("type"): "sdr_hub/stop_discovery", vol.Required("discovery_id"): str})
 @websocket_api.async_response
 async def ws_stop_discovery(hass: HomeAssistant, connection, msg) -> None:
     """Ends a run early and returns what it heard - distinct from forget, which discards it."""
@@ -229,9 +225,7 @@ async def ws_stop_discovery(hass: HomeAssistant, connection, msg) -> None:
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command(
-    {vol.Required("type"): "sdr_hub/forget_discovery", vol.Required("discovery_id"): str}
-)
+@websocket_api.websocket_command({vol.Required("type"): "sdr_hub/forget_discovery", vol.Required("discovery_id"): str})
 @websocket_api.async_response
 async def ws_forget_discovery(hass: HomeAssistant, connection, msg) -> None:
     coordinator = _coordinator(hass)
@@ -273,9 +267,7 @@ async def ws_list_discoveries(hass: HomeAssistant, connection, msg) -> None:
     # but carry the same sampled rtl_433 fields, and websocket_api rejects the *whole* result over
     # one unrepresentable number - so an unguarded list would make every retained run disappear
     # for a reopening panel, which is the failure the guard was added for in the first place.
-    connection.send_result(
-        msg["id"], [sanitize_discovery_snapshot(r) if isinstance(r, dict) else r for r in runs]
-    )
+    connection.send_result(msg["id"], [sanitize_discovery_snapshot(r) if isinstance(r, dict) else r for r in runs])
 
 
 @websocket_api.require_admin

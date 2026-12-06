@@ -89,6 +89,7 @@ def finite_reading(value: Any) -> float | None:
         return None
     return number if math.isfinite(number) else None
 
+
 # Known rtl_433 field names mapped to their Home Assistant semantics. Anything numeric that is not
 # listed still becomes a sensor, just without a device class or unit - a decoder this integration
 # has never seen should surface its readings rather than be silently dropped.
@@ -387,9 +388,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         band = sweep_configured_band(sweep)
         # Prefers the driver+serial the add-on identifies hardware by; falls back to whichever half
         # is present, since some supported devices report no serial at all.
-        dongle_label = " ".join(
-            part for part in (sweep.get("dongle_driver"), sweep.get("dongle_serial")) if part
-        ) or None
+        dongle_label = (
+            " ".join(part for part in (sweep.get("dongle_driver"), sweep.get("dongle_serial")) if part) or None
+        )
         # Two kinds of discontinuity, and either must reach Home Assistant at once rather than
         # waiting out the throttle. A new generation means the add-on reset its accumulator - the
         # user asked for a clear and is looking at the figure. A change of *producing sweep* means

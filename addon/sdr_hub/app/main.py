@@ -346,6 +346,8 @@ app = FastAPI(
     version="0.2.1",
     lifespan=lifespan,
 )
+
+
 @app.exception_handler(RequestValidationError)
 async def _validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     """Returns 422 for an invalid request even when the invalid value cannot be JSON-encoded.
