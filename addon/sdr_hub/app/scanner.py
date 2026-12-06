@@ -4,11 +4,13 @@ import logging
 import math
 import threading
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 import numpy as np
 import SoapySDR
+from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_OVERFLOW, SOAPY_SDR_RX
+
 from constants import (
     DC_SPIKE_BLANK_BINS,
     DEFAULT_GAIN_DB,
@@ -19,7 +21,6 @@ from constants import (
     MAX_ROW_POINTS,
     OVERFLOW_READ_RETRIES,
 )
-from SoapySDR import SOAPY_SDR_CF32, SOAPY_SDR_OVERFLOW, SOAPY_SDR_RX
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -190,9 +191,7 @@ class SoapySweeper:
 
                 self._late_stop_watcher = threading.Thread(target=_watch, daemon=True)
                 self._late_stop_watcher.start()
-            raise SweepStopTimeoutError(
-                f"sweep thread did not exit within {timeout}s; dongle may still be claimed"
-            )
+            raise SweepStopTimeoutError(f"sweep thread did not exit within {timeout}s; dongle may still be claimed")
         self._thread = None
 
     def _run(self, config: SweepConfig) -> None:

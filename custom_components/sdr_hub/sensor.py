@@ -4,7 +4,7 @@ import logging
 import math
 import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
@@ -88,6 +88,7 @@ def finite_reading(value: Any) -> float | None:
     except (OverflowError, ValueError):
         return None
     return number if math.isfinite(number) else None
+
 
 # Known rtl_433 field names mapped to their Home Assistant semantics. Anything numeric that is not
 # listed still becomes a sensor, just without a device class or unit - a decoder this integration
@@ -387,9 +388,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         band = sweep_configured_band(sweep)
         # Prefers the driver+serial the add-on identifies hardware by; falls back to whichever half
         # is present, since some supported devices report no serial at all.
-        dongle_label = " ".join(
-            part for part in (sweep.get("dongle_driver"), sweep.get("dongle_serial")) if part
-        ) or None
+        dongle_label = (
+            " ".join(part for part in (sweep.get("dongle_driver"), sweep.get("dongle_serial")) if part) or None
+        )
         # Two kinds of discontinuity, and either must reach Home Assistant at once rather than
         # waiting out the throttle. A new generation means the add-on reset its accumulator - the
         # user asked for a clear and is looking at the figure. A change of *producing sweep* means
@@ -577,7 +578,7 @@ class SdrHubDecodedSensor(SensorEntity):
     def __init__(self, entry: ConfigEntry, device: dict[str, Any], field: str, value: float) -> None:
         self._field = field
         self._attr_native_value = value
-        self._last_seen = datetime.now(timezone.utc)
+        self._last_seen = datetime.now(UTC)
         key = decoded_device_key(device)
         self._attr_unique_id = f"{entry.entry_id}_{key}_{field}"
         # Underscores read as word breaks in HA's UI, and rtl_433 field names are snake_case.
@@ -600,7 +601,7 @@ class SdrHubDecodedSensor(SensorEntity):
     def update_reading(self, value: float, device: dict[str, Any]) -> None:
         """Applies a newer reading from the live stream."""
         self._attr_native_value = value
-        self._last_seen = datetime.now(timezone.utc)
+        self._last_seen = datetime.now(UTC)
         # Guarded: an entity that has been created but not yet added to hass has no way to write
         # state, and doing so raises rather than being ignored.
         if self.hass is not None:

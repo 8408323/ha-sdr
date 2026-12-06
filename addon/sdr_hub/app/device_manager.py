@@ -3,11 +3,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from typing import Callable
+from collections.abc import Callable
 
+from constants import MAX_RETAINED_DISCOVERIES
 from decode import ReceiverConfig, Rtl433Decoder
 from devices import Dongle, discover_dongles
-from constants import MAX_RETAINED_DISCOVERIES
 from discovery import DiscoveryConfig, DiscoveryRun
 from models import (
     DiscoveryCreate,

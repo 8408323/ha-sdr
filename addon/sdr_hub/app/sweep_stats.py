@@ -63,9 +63,7 @@ class SweepStats:
     def snapshot(self) -> dict | None:
         """Current statistics, or None if nothing measurable has arrived yet."""
         averages = [
-            10 * math.log10(self._sum_linear[i] / self._counts[i])
-            for i in range(self._bins)
-            if self._counts[i]
+            10 * math.log10(self._sum_linear[i] / self._counts[i]) for i in range(self._bins) if self._counts[i]
         ]
         if not averages:
             return None

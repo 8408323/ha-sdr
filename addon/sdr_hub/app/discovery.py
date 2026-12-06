@@ -22,11 +22,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
-from dataclasses import dataclass, field
-from typing import Any, Callable
-
 import math
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
 
 from constants import DEFAULT_HOP_INTERVAL_S, DISCOVERY_MAX_DEVICES
 from decode import ReceiverConfig, Rtl433Decoder
@@ -184,8 +184,7 @@ class DiscoveryRun:
                 if not self._truncated:
                     self._truncated = True
                     _LOGGER.warning(
-                        "discovery %s reached the %d-device cap; further new devices are ignored "
-                        "for this run",
+                        "discovery %s reached the %d-device cap; further new devices are ignored for this run",
                         self.id,
                         DISCOVERY_MAX_DEVICES,
                     )

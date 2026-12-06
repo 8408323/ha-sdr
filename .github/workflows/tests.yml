@@ -1,0 +1,34 @@
+name: Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  addon:
+    name: Add-on (Python 3.11, as in the add-on image)
+    runs-on: ubuntu-latest
+    env:
+      # The add-on runs on the Debian bookworm base image, whose Python is 3.11. Not pinned with a
+      # .python-version file because the integration in the same repo needs 3.13 syntax.
+      UV_PYTHON: "3.11"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Install dependencies
+        run: uv sync --dev --frozen
+
+      - name: Run tests
+        run: uv run --frozen pytest -v --tb=short

@@ -2,14 +2,6 @@ from __future__ import annotations
 
 import logging
 
-from auth import verify_token
-from broadcaster import Broadcaster
-from device_manager import (
-    DongleBusyError,
-    DongleNotFoundError,
-    DuplicateDongleSerialError,
-    UnsupportedReceiverDriverError,
-)
 from fastapi import (
     APIRouter,
     Depends,
@@ -17,6 +9,15 @@ from fastapi import (
     Request,
     WebSocket,
     WebSocketDisconnect,
+)
+
+from auth import verify_token
+from broadcaster import Broadcaster
+from device_manager import (
+    DongleBusyError,
+    DongleNotFoundError,
+    DuplicateDongleSerialError,
+    UnsupportedReceiverDriverError,
 )
 from models import DiscoveryCreate, DongleInfo, Receiver, ReceiverCreate, Sweep, SweepCreate
 from scanner import SweepStopTimeoutError

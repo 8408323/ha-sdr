@@ -38,9 +38,7 @@ class SdrHubConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="already_configured")
         errors: dict[str, str] = {}
         if user_input is not None:
-            api = SdrHubApiClient(
-                self.hass, user_input[CONF_HOST], user_input[CONF_PORT], user_input[CONF_API_TOKEN]
-            )
+            api = SdrHubApiClient(self.hass, user_input[CONF_HOST], user_input[CONF_PORT], user_input[CONF_API_TOKEN])
             try:
                 # /devices requires auth, unlike /health — this validates both reachability and the token.
                 await api.async_get_devices()

@@ -117,7 +117,9 @@ def async_register(hass: HomeAssistant) -> None:
     # These mutate hardware config (start/stop a sweep or receiver) — same admin-only bar as
     # the equivalent sdr_hub/* WebSocket commands the panel uses; a plain async_register would
     # let any authenticated non-admin call them directly via call_service.
-    async_register_admin_service(hass, DOMAIN, SERVICE_ADD_RECEIVER, _async_handle_add_receiver, schema=_ADD_RECEIVER_SCHEMA)
+    async_register_admin_service(
+        hass, DOMAIN, SERVICE_ADD_RECEIVER, _async_handle_add_receiver, schema=_ADD_RECEIVER_SCHEMA
+    )
     async_register_admin_service(
         hass, DOMAIN, SERVICE_REMOVE_RECEIVER, _async_handle_remove_receiver, schema=_REMOVE_RECEIVER_SCHEMA
     )
